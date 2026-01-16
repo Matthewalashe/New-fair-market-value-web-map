@@ -1,0 +1,693 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="X-UA-Compatible" content="IE=edge">
+  <meta name="viewport" content="initial-scale=1,user-scalable=no,maximum-scale=1,width=device-width">
+  <title>LUC Map + Calculator</title>
+
+  <link rel="stylesheet" href="css/leaflet.css">
+  <link rel="stylesheet" href="css/L.Control.Layers.Tree.css">
+  <link rel="stylesheet" href="css/L.Control.Locate.min.css">
+  <link rel="stylesheet" href="css/qgis2web.css">
+  <link rel="stylesheet" href="css/fontawesome-all.min.css">
+  <link rel="stylesheet" href="css/leaflet.photon.css">
+  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;700&display=swap" rel="stylesheet">
+
+  <style>
+    *{ box-sizing:border-box; }
+    html, body { height:100%; margin:0; font-family:Montserrat, Segoe UI, Tahoma, sans-serif; background:#0b0f2a; }
+
+    .app{
+      height:100vh;
+      display:grid;
+      grid-template-columns: 1.4fr 0.9fr;
+      gap: 10px;
+      padding: 10px;
+    }
+
+    .mapWrap{
+      position:relative;
+      background:#111;
+      border-radius:16px;
+      overflow:hidden;
+      box-shadow:0 20px 60px rgba(0,0,0,.35);
+      min-height: 420px;
+      height:100%;
+    }
+    #map{ width:100%; height:100%; }
+
+    .hint{
+      position:absolute; bottom:12px; left:12px;
+      background:#000051; color:#fff; padding:10px 14px; border-radius:999px;
+      font-size:12px; z-index:999;
+      box-shadow:0 6px 16px rgba(0,0,0,.25);
+      opacity:.95;
+    }
+
+    #uber-button{
+      position:absolute; bottom:12px; right:12px;
+      width:150px; height:34px;
+      background:#333; color:#fff;
+      cursor:pointer; z-index:1000;
+      font-size:13px; font-weight:bold;
+      display:flex; align-items:center; justify-content:center;
+      text-decoration:none; border-radius:10px;
+      padding:0 10px;
+      box-shadow:0 8px 20px rgba(0,0,0,.25);
+    }
+    #uber-button:hover{ opacity:.85; }
+
+    .calcWrap{
+      background:#fff;
+      border-radius:16px;
+      overflow:hidden;
+      box-shadow:0 20px 60px rgba(0,0,0,.35);
+      display:flex;
+      flex-direction:column;
+      min-height:420px;
+      height:100%;
+    }
+    .header{
+      background:#000051;
+      color:#fff;
+      padding:18px;
+    }
+    .header h2{ margin:0; font-size:18px; }
+    .subhead{ margin-top:6px; font-size:12px; opacity:.9; }
+
+    .form{ padding:18px; overflow:auto; }
+    label{ display:block; margin-top:12px; font-weight:700; color:#000051; font-size:12px; }
+    input, select{
+      width:100%;
+      padding:11px 12px;
+      margin-top:6px;
+      border:2px solid #e6e6e6;
+      border-radius:10px;
+      font-size:14px;
+      outline:none;
+    }
+    input:focus, select:focus{
+      border-color:#667eea;
+      box-shadow:0 0 0 4px rgba(102,126,234,.18);
+    }
+
+    .actions{
+      display:grid;
+      grid-template-columns: 1fr 1fr;
+      gap:10px;
+      margin-top:14px;
+    }
+
+    .btn{
+      width:100%;
+      padding:12px;
+      border:none;
+      border-radius:12px;
+      font-weight:800;
+      cursor:pointer;
+      font-size:14px;
+    }
+    .btn-primary{ background:#00c853; color:#fff; }
+    .btn-secondary{ background:#111827; color:#fff; }
+    .btn-ghost{ background:#eef2ff; color:#1f2a6b; border:1px solid #dbe2ff; }
+
+    .result{
+      display:none;
+      background:#f7f7f7;
+      padding:14px;
+      margin-top:14px;
+      border-radius:14px;
+      border:1px solid #ededed;
+    }
+    .row{ display:flex; justify-content:space-between; gap:10px; margin-bottom:8px; font-size:13px; }
+    .row strong{ white-space:nowrap; }
+
+    .miniNote{
+      margin-top:10px;
+      font-size:12px;
+      color:#333;
+      background:#fff7ed;
+      border:1px solid #fde68a;
+      padding:10px 12px;
+      border-radius:12px;
+      display:none;
+      white-space: pre-wrap;
+    }
+
+    @media (max-width: 980px){
+      .app{ grid-template-columns: 1fr; height:auto; }
+      .mapWrap{ height:52vh; }
+      .calcWrap{ height:auto; }
+    }
+
+    .mapWrap { height: 100% !important; }
+    #map { height: 100% !important; width: 100% !important; }
+  </style>
+</head>
+
+<body>
+  <div class="app">
+    <div class="mapWrap">
+      <div id="map"></div>
+      <div class="hint">Click a marker → auto-fill calculator • or use popup button</div>
+      <a id="uber-button" href="https://forms.gle/o4Tkzesevh1P1CTk9" target="_blank">Share Feedback</a>
+    </div>
+
+    <div class="calcWrap">
+      <div class="header">
+        <h2>Land Use Charge</h2>
+        <div class="subhead">Auto-fill from map selection. Division is derived from LCDA (and LGA fallback).</div>
+      </div>
+
+      <div class="form">
+        <label>Name</label><input id="name" placeholder="Full name">
+        <label>Email</label><input id="email" type="email" placeholder="you@email.com">
+        <label>Address</label><input id="address" placeholder="Property address">
+
+        <label>Neighbourhood (LCDA)</label><input id="neighbourhood" placeholder="Auto-filled from map">
+        <label>Division</label><input id="division" placeholder="Auto-filled from LCDA">
+
+        <label>Market Value / sqm (Land)</label><input id="marketValue" type="number" placeholder="Auto-filled from map">
+
+        <label>Building Type</label>
+        <select id="buildingType">
+          <option value="DETACHED">Detached</option>
+          <option value="SEMI DET_1">Semi-Detached</option>
+          <option value="TERRACE">Terrace</option>
+          <option value="BUNGALLO_1">Bungalow</option>
+          <option value="TENEMENT">Tenement</option>
+          <option value="STUDIO A_1">Studio Apartment</option>
+          <option value="BLOCK OF_2">Block of Flats</option>
+        </select>
+
+        <label>Land Size (sqm)</label><input id="landSize" type="number" placeholder="e.g. 450">
+        <label>Floor Area (sqm)</label><input id="floorArea" type="number" placeholder="e.g. 220">
+        <label>Building Age (years)</label><input id="buildingAge" type="number" placeholder="e.g. 8">
+        <label>Construction Value / sqm (Building)</label><input id="constructionValue" type="number" placeholder="Auto-filled from building type when available">
+
+        <div class="actions">
+          <button class="btn btn-primary" id="calcBtn" type="button">Calculate</button>
+          <button class="btn btn-ghost" id="clearBtn" type="button">Clear</button>
+        </div>
+
+        <div class="result" id="result">
+          <div class="row"><span>Land Value</span><strong id="lv"></strong></div>
+          <div class="row"><span>Building Value</span><strong id="bv"></strong></div>
+          <div class="row"><span>Total Property</span><strong id="tv"></strong></div>
+          <div class="row"><span>Annual LUC</span><strong id="luc"></strong></div>
+
+          <div class="actions" style="margin-top:12px;">
+            <button class="btn btn-secondary" id="payBtn" type="button">Pay Now (Credo)</button>
+            <button class="btn btn-ghost" id="downloadBtn" type="button">Download Receipt (PDF)</button>
+          </div>
+
+          <div class="miniNote" id="statusNote"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- PDF libs -->
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.5.31/dist/jspdf.plugin.autotable.min.js"></script>
+
+  <!-- MAP scripts -->
+  <script src="js/qgis2web_expressions.js"></script>
+  <script src="js/leaflet.js"></script>
+  <script src="js/L.Control.Layers.Tree.min.js"></script>
+  <script src="js/L.Control.Locate.min.js"></script>
+  <script src="js/leaflet.rotatedMarker.js"></script>
+  <script src="js/leaflet.pattern.js"></script>
+  <script src="js/leaflet-hash.js"></script>
+  <script src="js/Autolinker.min.js"></script>
+  <script src="js/rbush.min.js"></script>
+  <script src="js/labelgun.min.js"></script>
+  <script src="js/labels.js"></script>
+  <script src="js/leaflet.photon.js"></script>
+
+  <script src="data/Revisedfairmarketvalue_4.js"></script>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+
+    function money(n){
+      const v = Number(n);
+      if (!isFinite(v)) return "₦0.00";
+      return "₦" + v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+    function safeNum(x){ const n = Number(x); return isFinite(n) ? n : 0; }
+    function parseCurrencyLike(val){
+      if (val === null || val === undefined) return "";
+      const cleaned = String(val).replace(/[^0-9.]/g, "");
+      const num = parseFloat(cleaned);
+      return isFinite(num) ? num : "";
+    }
+    function norm(s){
+      return String(s || "")
+        .toLowerCase()
+        .replace(/&/g, "and")
+        .replace(/[-_/]/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+    }
+    function showNote(msg){
+      const note = $("statusNote");
+      note.textContent = msg;
+      note.style.display = "block";
+    }
+    function hideNote(){ $("statusNote").style.display = "none"; }
+    function isValidEmail(v){
+      return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(v || "").trim());
+    }
+
+    // Divisions: Ikeja, Badagry, Ikorodu, Lagos (Eko), Epe
+    function divisionFromLCDAorLGA(lcda, lga){
+      const a = norm(lcda), b = norm(lga);
+      const has = (txt, words) => words.some(w => txt.includes(w));
+
+      if (has(a, ["epe","ibeju","lekki","ejirin","eredo"]) || has(b, ["epe","ibeju","lekki"])) return "Epe";
+      if (has(a, ["ikorodu","imota","ijede","igbogbo","bayeku"]) || has(b, ["ikorodu"])) return "Ikorodu";
+      if (has(a, ["badagry","ojo","amuwo","ajeromi","ifelodun","oriade","oto awori","olorunda"]) || has(b, ["badagry","ojo","amuwo","ajeromi"])) return "Badagry";
+      if (has(a, ["lagos island","island","mainland","apapa","eti osa","eti-osa","surulere","ikoyi","obalende","victoria"]) || has(b, ["lagos island","lagos mainland","apapa","eti osa","surulere"])) return "Lagos (Eko)";
+      if (has(a, ["ikeja","alimosho","agege","ifako","ijaiye","kosofe","mushin","oshodi","isolo","shomolu","somolu","bariga","ejigbo","igando","ikotun","idimu","ipaja","ayobo","ojodu"]) || has(b, ["ikeja","alimosho","agege","ifako","kosofe","mushin","oshodi","shomolu"])) return "Ikeja";
+      return "";
+    }
+    function syncDivision(){
+      const div = divisionFromLCDAorLGA($("neighbourhood").value, window.__lastLGA || "");
+      if (div) $("division").value = div;
+    }
+
+    let lastMapProps = null;
+    window.__paymentStatus = "Unpaid";
+    window.__lastRef = null;
+    window.__lastLGA = "";
+
+    function syncConstructionFromBuildingType(){
+      const btKey = $("buildingType").value;
+      if (!lastMapProps) return;
+      const v = parseCurrencyLike(lastMapProps[btKey]);
+      if (v !== "") $("constructionValue").value = v;
+    }
+
+    function applyMapSelection(props){
+      if(!props) return;
+      lastMapProps = props;
+      $("neighbourhood").value = props.LCDA || "";
+      window.__lastLGA = props.LGA || "";
+      $("marketValue").value = parseCurrencyLike(props.PREVAILI_1) || "";
+      syncDivision();
+      syncConstructionFromBuildingType();
+      showNote("Map selection received. Click Calculate.");
+    }
+
+    function calculateLUC(){
+      const land = safeNum($("landSize").value) * safeNum($("marketValue").value);
+      const dep = Math.min(safeNum($("buildingAge").value) * 0.01, 0.5);
+      const build = (safeNum($("floorArea").value) * safeNum($("constructionValue").value)) * (1 - dep);
+      const total = land + build;
+      const lucv = total * 0.005;
+
+      $("lv").textContent = money(land);
+      $("bv").textContent = money(build);
+      $("tv").textContent = money(total);
+      $("luc").textContent = money(lucv);
+
+      $("result").style.display = "block";
+      window.__paymentStatus = "Unpaid";
+      window.__lastRef = "LUC-" + Math.random().toString(16).slice(2,10).toUpperCase();
+      hideNote();
+    }
+
+    function clearForm(){
+      ["name","email","address","neighbourhood","division","marketValue","landSize","floorArea","buildingAge","constructionValue"]
+        .forEach(id => $(id).value = "");
+      $("result").style.display="none";
+      hideNote();
+      lastMapProps = null;
+      window.__paymentStatus = "Unpaid";
+      window.__lastRef = null;
+      window.__lastLGA = "";
+      localStorage.removeItem("luc_payment");
+      localStorage.removeItem("luc_verified");
+    }
+
+    async function safeJson(res){
+      const text = await res.text();
+      try { return JSON.parse(text); } catch { return { raw: text }; }
+    }
+
+    async function payNow(){
+      if ($("result").style.display !== "block"){
+        showNote("Please calculate your LUC first.");
+        return;
+      }
+
+      const email = ($("email").value || "").trim();
+      if (!isValidEmail(email)){
+        showNote("Please enter a valid email before payment.");
+        return;
+      }
+
+      const amountNaira = Number(String($("luc").textContent).replace(/[^0-9.]/g, "")) || 0;
+      if (!amountNaira){
+        showNote("Amount is invalid. Please calculate again.");
+        return;
+      }
+
+      const amountKobo = Math.round(amountNaira * 100);
+      const reference = window.__lastRef || ("LUC-" + Math.random().toString(16).slice(2,10).toUpperCase());
+      const callbackUrl = `${window.location.origin}${window.location.pathname}`;
+
+      const fullName = ($("name").value || "").trim();
+      const firstName = fullName.split(" ")[0] || "";
+      const lastName = fullName.split(" ").slice(1).join(" ") || "";
+
+      const initPayload = {
+        amountKobo,
+        email,
+        reference,
+        callbackUrl,
+        bearer: 1,
+        currency: "NGN",
+        customerFirstName: firstName,
+        customerLastName: lastName,
+        customerPhoneNumber: "",
+        metadata: {
+          customFields: [
+            { variable_name: "lcda", value: $("neighbourhood").value || "-", display_name: "LCDA" },
+            { variable_name: "division", value: $("division").value || "-", display_name: "Division" },
+            { variable_name: "buildingType", value: $("buildingType").value || "-", display_name: "Building Type" }
+          ]
+        }
+      };
+
+      try {
+        $("payBtn").disabled = true;
+        $("payBtn").textContent = "Connecting...";
+        showNote("Connecting to payment gateway...");
+
+        const r = await fetch("/api/credo/init", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(initPayload)
+        });
+
+        const data = await safeJson(r);
+
+        if (!r.ok || !data.ok) {
+          const msg =
+            data?.message ||
+            data?.credoResponse?.message ||
+            "Payment init failed";
+          showNote("Credo Init Error:\n" + msg + "\n\n" + JSON.stringify(data, null, 2));
+          return;
+        }
+
+        localStorage.setItem("luc_payment", JSON.stringify({
+          reference: data.reference || reference,
+          transRef: data.transRef,
+          crn: data.crn || null
+        }));
+
+        window.location.href = data.authorizationUrl;
+      } catch (e) {
+        console.error(e);
+        showNote("Network error. Make sure the server is running on the same origin.\n\n" + (e?.message || e));
+      } finally {
+        $("payBtn").disabled = false;
+        $("payBtn").textContent = "Pay Now (Credo)";
+      }
+    }
+
+    async function handleReturnFromCredo(){
+      const saved = JSON.parse(localStorage.getItem("luc_payment") || "null");
+      if (!saved?.transRef) return;
+      if (localStorage.getItem("luc_verified") === saved.transRef) return;
+
+      try {
+        showNote("Verifying payment...");
+        const r = await fetch(`/api/credo/verify?transRef=${encodeURIComponent(saved.transRef)}`);
+        const data = await safeJson(r);
+        if (!r.ok || !data.ok) {
+          showNote("Verify failed.\n\n" + JSON.stringify(data, null, 2));
+          return;
+        }
+
+        const statusCode = data?.credo?.data?.status;
+        if (statusCode === 0) {
+          window.__paymentStatus = "Paid";
+          localStorage.setItem("luc_verified", saved.transRef);
+          showNote("Payment verified: SUCCESSFUL.");
+        } else {
+          window.__paymentStatus = `Payment status: ${statusCode}`;
+          showNote(`Payment not successful yet (status: ${statusCode}).`);
+        }
+      } catch (e) {
+        console.error(e);
+        showNote("Verify network error:\n" + (e?.message || e));
+      }
+    }
+
+    function downloadReceiptPDF(){
+      if ($("result").style.display !== "block"){
+        showNote("Please calculate your LUC first.");
+        return;
+      }
+
+      const { jsPDF } = window.jspdf;
+      const doc = new jsPDF("p", "mm", "a4");
+
+      const NAVY = [0,0,81];
+      const ref = window.__lastRef || "LUC-REF";
+      const status = window.__paymentStatus || "Unpaid";
+      const issuedAt = new Date().toLocaleString();
+      const saved = JSON.parse(localStorage.getItem("luc_payment") || "null");
+      const transRef = saved?.transRef || "-";
+      const crn = saved?.crn || "-";
+
+      doc.setFillColor(...NAVY);
+      doc.rect(0, 0, 210, 28, "F");
+      doc.setDrawColor(255,255,255);
+      doc.rect(10, 6, 16, 16);
+      doc.setTextColor(255,255,255);
+      doc.setFont("helvetica","bold");
+      doc.setFontSize(7);
+      doc.text("LOGO", 18, 15, { align:"center" });
+
+      doc.setFontSize(14);
+      doc.text("LAGOS STATE GOVERNMENT", 105, 12, { align:"center" });
+      doc.setFontSize(10);
+      doc.setFont("helvetica","normal");
+      doc.text("LAND USE CHARGE RECEIPT", 105, 20, { align:"center" });
+
+      doc.setTextColor(0,0,0);
+      doc.setFontSize(9);
+      doc.text(`Reference: ${ref}`, 10, 36);
+      doc.text(`Issued: ${issuedAt}`, 10, 41);
+      doc.text(`Status: ${status}`, 10, 46);
+      doc.text(`Credo TransRef: ${transRef}`, 10, 51);
+      doc.text(`CRN: ${crn}`, 10, 56);
+
+      doc.setFont("helvetica","bold");
+      doc.text("PAYER DETAILS", 10, 66);
+      doc.setFont("helvetica","normal");
+
+      doc.autoTable({
+        startY: 69,
+        head: [["Field", "Value"]],
+        body: [
+          ["Name", $("name").value || "-"],
+          ["Email", $("email").value || "-"],
+          ["Address", $("address").value || "-"]
+        ],
+        theme: "grid",
+        styles: { fontSize: 9 },
+        headStyles: { fillColor: NAVY, textColor: 255 },
+        columnStyles: { 0: { cellWidth: 45 }, 1: { cellWidth: 135 } }
+      });
+
+      const y1 = doc.lastAutoTable.finalY + 8;
+      doc.setFont("helvetica","bold");
+      doc.text("PROPERTY DETAILS", 10, y1);
+      doc.setFont("helvetica","normal");
+
+      doc.autoTable({
+        startY: y1 + 3,
+        head: [["Field", "Value"]],
+        body: [
+          ["Neighbourhood (LCDA)", $("neighbourhood").value || "-"],
+          ["Division", $("division").value || "-"],
+          ["Building Type", $("buildingType").options[$("buildingType").selectedIndex]?.text || "-"],
+          ["Land Size (sqm)", $("landSize").value || "0"],
+          ["Floor Area (sqm)", $("floorArea").value || "0"],
+          ["Building Age (years)", $("buildingAge").value || "0"]
+        ],
+        theme: "grid",
+        styles: { fontSize: 9 },
+        headStyles: { fillColor: NAVY, textColor: 255 },
+        columnStyles: { 0: { cellWidth: 45 }, 1: { cellWidth: 135 } }
+      });
+
+      const y2 = doc.lastAutoTable.finalY + 8;
+      doc.setFont("helvetica","bold");
+      doc.text("CHARGES BREAKDOWN", 10, y2);
+      doc.setFont("helvetica","normal");
+
+      doc.autoTable({
+        startY: y2 + 3,
+        head: [["Item", "Amount"]],
+        body: [
+          ["Market Value / sqm (Land)", `₦${Number($("marketValue").value || 0).toLocaleString()}`],
+          ["Construction Value / sqm (Building)", `₦${Number($("constructionValue").value || 0).toLocaleString()}`],
+          ["Land Value", $("lv").textContent || "₦0.00"],
+          ["Building Value", $("bv").textContent || "₦0.00"],
+          ["Total Property", $("tv").textContent || "₦0.00"],
+          ["Annual LUC", $("luc").textContent || "₦0.00"]
+        ],
+        theme: "grid",
+        styles: { fontSize: 9 },
+        headStyles: { fillColor: NAVY, textColor: 255 },
+        columnStyles: { 0: { cellWidth: 110 }, 1: { cellWidth: 70 } }
+      });
+
+      const y3 = doc.lastAutoTable.finalY + 10;
+      doc.setFontSize(8);
+      doc.setTextColor(80);
+      doc.text("This receipt is system-generated and valid without signature.", 10, Math.min(287, y3));
+      doc.text("For enquiries, contact Lagos State Government designated channels.", 10, Math.min(292, y3 + 5));
+
+      const safeRef = String(ref).replace(/[^a-zA-Z0-9-_]/g, "_");
+      doc.save(`LUC_Receipt_${safeRef}.pdf`);
+    }
+
+    $("calcBtn").addEventListener("click", calculateLUC);
+    $("clearBtn").addEventListener("click", clearForm);
+    $("payBtn").addEventListener("click", payNow);
+    $("downloadBtn").addEventListener("click", downloadReceiptPDF);
+    $("buildingType").addEventListener("change", syncConstructionFromBuildingType);
+    $("neighbourhood").addEventListener("input", syncDivision);
+
+    // --- MAP (qgis2web + integration) ---
+    var highlightLayer;
+    function highlightFeature(e) {
+      highlightLayer = e.target;
+      if (e.target.feature.geometry.type === 'LineString' || e.target.feature.geometry.type === 'MultiLineString') {
+        highlightLayer.setStyle({ color: '#ffff00' });
+      } else {
+        highlightLayer.setStyle({ fillColor: '#ffff00', fillOpacity: 1 });
+      }
+    }
+
+    var map = L.map('map', { zoomControl:false, maxZoom:28, minZoom:1 })
+      .fitBounds([[5.899235192752184,2.0115835949726257],[7.573285995242886,4.949396583317324]]);
+    setTimeout(() => map.invalidateSize(true), 250);
+
+    var hash = new L.Hash(map);
+    var autolinker = new Autolinker({truncate: {length: 30, location: 'smart'}});
+
+    function removeEmptyRowsFromPopupContent(content, feature) {
+      var tempDiv = document.createElement('div');
+      tempDiv.innerHTML = content;
+      var rows = tempDiv.querySelectorAll('tr');
+      for (var i = 0; i < rows.length; i++) {
+        var td = rows[i].querySelector('td.visible-with-data');
+        var key = td ? td.id : '';
+        if (td && td.classList.contains('visible-with-data') && feature.properties[key] == null) {
+          rows[i].parentNode.removeChild(rows[i]);
+        }
+      }
+      return tempDiv.innerHTML;
+    }
+
+    function addClassToPopupIfMedia(content, popup) {
+      var tempDiv = document.createElement('div');
+      tempDiv.innerHTML = content;
+      if (tempDiv.querySelector('td img')) {
+        popup._contentNode.classList.add('media');
+        setTimeout(function() { popup.update(); }, 10);
+      } else {
+        popup._contentNode.classList.remove('media');
+      }
+    }
+
+    L.control.zoom({ position: 'topleft' }).addTo(map);
+    L.control.locate({ locateOptions: { maxZoom: 19 } }).addTo(map);
+
+    map.createPane('pane_OSMStandard_3');
+    map.getPane('pane_OSMStandard_3').style.zIndex = 403;
+    map.addLayer(L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      pane: 'pane_OSMStandard_3', opacity: 1.0, minZoom: 1, maxZoom: 28, minNativeZoom: 0, maxNativeZoom: 19
+    }));
+
+    function pop_Revisedfairmarketvalue_4(feature, layer) {
+      layer.on({
+        mouseout: function(e) {
+          for (var i in e.target._eventParents) {
+            if (typeof e.target._eventParents[i].resetStyle === 'function') {
+              e.target._eventParents[i].resetStyle(e.target);
+            }
+          }
+        },
+        mouseover: highlightFeature,
+        click: function() { applyMapSelection(feature.properties || {}); }
+      });
+
+      var popupContent =
+        '<div style="font-family:Montserrat, sans-serif;">' +
+        '<table>\
+          <tr><th scope="row" style="padding-right:10px; padding-top:3px; padding-bottom:3px;">LCDA</th>\
+              <td class="visible-with-data" id="LCDA">' + (feature.properties["LCDA"] !== null ? autolinker.link(String(feature.properties["LCDA"]).toLocaleString()) : "") + '</td></tr>\
+          <tr><th scope="row" style="padding-right:13px; padding-top:3px; padding-bottom:3px;">PREVAILING LAND VALUE</th>\
+              <td class="visible-with-data" id="PREVAILI_1">' + (feature.properties["PREVAILI_1"] !== null ? autolinker.link(String(feature.properties["PREVAILI_1"]).toLocaleString()) : "") + '</td></tr>\
+        </table>\
+        <div style="margin-top:10px;">\
+          <button type="button" class="useAreaBtn" style="width:100%; padding:10px; border:none; border-radius:10px; background:#000051; color:#fff; font-weight:700; cursor:pointer;">Use this area</button>\
+        </div>';
+
+      var content = removeEmptyRowsFromPopupContent(popupContent, feature);
+
+      layer.on('popupopen', function(e) {
+        addClassToPopupIfMedia(content, e.popup);
+        setTimeout(() => {
+          const root = e.popup.getElement();
+          if (!root) return;
+          const btn = root.querySelector(".useAreaBtn");
+          if (btn) btn.onclick = () => applyMapSelection(feature.properties || {});
+        }, 0);
+      });
+
+      layer.bindPopup(content, { maxHeight: 400 });
+    }
+
+    function style_Revisedfairmarketvalue_4_0() {
+      return {
+        pane: 'pane_Revisedfairmarketvalue_4',
+        rotationAngle: 0.0,
+        rotationOrigin: 'center center',
+        icon: L.icon({ iconUrl: 'markers/Revisedfairmarketvalue_4.svg', iconSize: [32.68, 32.68] }),
+        interactive: true
+      }
+    }
+
+    map.createPane('pane_Revisedfairmarketvalue_4');
+    map.getPane('pane_Revisedfairmarketvalue_4').style.zIndex = 404;
+    map.getPane('pane_Revisedfairmarketvalue_4').style['mix-blend-mode'] = 'normal';
+
+    var layer_Revisedfairmarketvalue_4 = new L.geoJson(json_Revisedfairmarketvalue_4, {
+      interactive: true,
+      dataVar: 'json_Revisedfairmarketvalue_4',
+      layerName: 'layer_Revisedfairmarketvalue_4',
+      pane: 'pane_Revisedfairmarketvalue_4',
+      onEachFeature: pop_Revisedfairmarketvalue_4,
+      pointToLayer: function (feature, latlng) {
+        return L.marker(latlng, style_Revisedfairmarketvalue_4_0(feature));
+      }
+    });
+    map.addLayer(layer_Revisedfairmarketvalue_4);
+
+    // Verify if returning from Credo (same page)
+    handleReturnFromCredo();
+  </script>
+</body>
+</html>
